@@ -463,9 +463,12 @@ app.post('/api/rate-audit-log', (req, res) => {
     stmt.finalize();
 });
 
+// --- Partner Integrations Module (Standardized FURP Migration) ---
+require('./partnerIntegrations/routes')(app, dbq);
+
 // Handle SPA routing - return index.html for all non-API routes (MUST BE LAST)
 app.get(/.*/, (req, res) => {
-    res.sendFile(path.join(__dirname, '../client/dist/index.html'));
+    res.sendFile('index.html', { root: path.join(__dirname, '../client/dist') });
 });
 
 if (require.main === module) {

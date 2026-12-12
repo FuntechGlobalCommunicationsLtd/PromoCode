@@ -35,6 +35,7 @@ import OnboardingWizard from './pages/Merchants/OnboardingWizard';
 import RateManager from './pages/Configuration/RateManager';
 import RateSettings from './pages/Configuration/RateSettings';
 import RateAuditLog from './pages/Configuration/RateAuditLog';
+import PartnerIntegrations from './pages/Configuration/PartnerIntegrations/PartnerIntegrations';
 
 // Developer & Settings Pages
 import ApiKeys from './pages/Settings/ApiKeys';
@@ -168,6 +169,8 @@ function App() {
             <Route path="/customer/obo-customer" element={<OnBehalfOfCustomer />} />
 
             {/* Configuration */}
+            <Route path="/configuration/partner-integration" element={<PartnerIntegrations />} />
+            <Route path="/configuration/partner-integration/:slug" element={<PartnerIntegrations />} />
             <Route path="/configuration/country" element={<RateManager />} />
             <Route path="/configuration/currency" element={<RateManager />} />
             <Route path="/configuration/website-configuration" element={<SettingsPage />} />

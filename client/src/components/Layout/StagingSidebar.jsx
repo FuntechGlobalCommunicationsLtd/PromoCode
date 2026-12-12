@@ -133,6 +133,11 @@ const ROUTING_ITEMS = [
     ],
   },
   {
+    title: 'Partner Integrations',
+    path: '/configuration/partner-integration',
+    icon: IconConfiguration,
+  },
+  {
     title: 'Configuration',
     icon: IconConfiguration,
     subMenu: [
@@ -242,7 +247,7 @@ const StagingSidebar = ({ isOpen, onClose, collapsed, onToggleCollapse }) => {
                 const hasSub = item.subMenu && item.subMenu.length > 0;
                 const isDirectActive =
                   (item.path === '/dashboard' && (pathname === '/' || pathname === '/dashboard')) ||
-                  (item.path && pathname === item.path);
+                  (item.path && (pathname === item.path || pathname.startsWith(item.path + '/')));
                 const isGroupActive =
                   isDirectActive ||
                   Boolean(
