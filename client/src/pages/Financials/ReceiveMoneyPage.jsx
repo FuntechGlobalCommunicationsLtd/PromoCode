@@ -288,6 +288,7 @@ const ReceiveMoneyPage = () => {
                 <th>Platform</th>
                 <th>Receiver</th>
                 <th>Payer</th>
+                <th>Sender Mapping</th>
                 <th>Amount</th>
                 <th>Description</th>
               </tr>
@@ -295,13 +296,13 @@ const ReceiveMoneyPage = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: '#605e5c' }}>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: 28, color: '#605e5c' }}>
                     Loading Receive Money requests…
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: '#605e5c' }}>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: 28, color: '#605e5c' }}>
                     No Receive Money requests match the current filter.
                   </td>
                 </tr>
@@ -335,6 +336,27 @@ const ReceiveMoneyPage = () => {
                     <td style={{ fontSize: '0.8rem' }}>{item.platform || 'RHEMITO_WEB'}</td>
                     <td style={{ fontWeight: 500 }}>{item.receiverName || 'N/A'}</td>
                     <td>{item.payerEmail || '—'}</td>
+                    <td style={{ fontSize: '0.8rem' }}>
+                      {item.mappingStatus === 'auto_mapped' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: '#e6f4ea', color: '#137333', fontWeight: 600 }}>
+                          Auto-Mapped{item.mappedSenderName ? ` · ${item.mappedSenderName}` : ''}
+                        </span>
+                      ) : item.mappingStatus === 'mapped' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: '#e8f0fe', color: '#1967d2', fontWeight: 600 }}>
+                          Mapped{item.mappedSenderName ? ` · ${item.mappedSenderName}` : ''}{item.mappingMatchScore != null ? ` (${item.mappingMatchScore}%)` : ''}
+                        </span>
+                      ) : item.mappingStatus === 'mismatch' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: '#fce8e6', color: '#c5221f', fontWeight: 600 }}>
+                          Mismatch
+                        </span>
+                      ) : item.mappingStatus === 'unmapped' ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: '#fef7e0', color: '#b06000', fontWeight: 600 }}>
+                          Unmapped
+                        </span>
+                      ) : (
+                        <span style={{ color: '#8a8886' }}>—</span>
+                      )}
+                    </td>
                     <td style={{ fontWeight: 700, color: '#323130' }}>
                       {`${item.currency || ''} ${Number(item.amount ?? 0).toFixed(2)}`.trim()}
                     </td>

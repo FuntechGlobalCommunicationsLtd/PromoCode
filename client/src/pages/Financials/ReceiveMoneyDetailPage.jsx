@@ -156,6 +156,34 @@ const ReceiveMoneyDetailPage = () => {
             <DetailItem label="Payer user id" value={detail.payerUserId} />
           </Section>
 
+          <Section title="Sender Mapping">
+            <DetailItem
+              label="Mapping status"
+              value={
+                detail.mappingStatus === 'auto_mapped'
+                  ? 'Auto-Mapped'
+                  : detail.mappingStatus === 'mapped'
+                    ? 'Mapped by Requester'
+                    : detail.mappingStatus === 'mismatch'
+                      ? 'Mismatch (Action Required)'
+                      : detail.mappingStatus === 'unmapped'
+                        ? 'Unmapped (Awaiting Mapping)'
+                        : '—'
+              }
+            />
+            <DetailItem label="Mapped sender" value={detail.mappedSenderSnapshot?.displayName || detail.mappedSenderName} />
+            <DetailItem label="Mapped sender type" value={detail.mappedSenderSnapshot?.senderType} />
+            <DetailItem label="Mapped sender email" value={detail.mappedSenderSnapshot?.email} />
+            <DetailItem label="Mapped sender id" value={detail.mappedSenderId} />
+            <DetailItem
+              label="Name match score"
+              value={detail.mappingMatchScore != null ? `${detail.mappingMatchScore}%` : null}
+            />
+            <DetailItem label="Mapped at" value={fmtDate(detail.mappedAt)} />
+            <DetailItem label="Mapping reason" value={detail.mappingReason} />
+            <DetailItem label="7-day escalation" value={detail.mappingEscalated ? 'ESCALATED (> 7 days unmapped)' : 'No'} />
+          </Section>
+
           <Section title="Settlement settings">
             <DetailItem label="Settlement bank" value={invoice?.settlementBank} />
             <DetailItem label="Settlement account" value={invoice?.settlementMasked} />
