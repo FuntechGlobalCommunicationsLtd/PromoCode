@@ -17,6 +17,7 @@ import TransactionDetailPage from './pages/Financials/TransactionDetailPage';
 import Payouts from './pages/Financials/Payouts';
 import Commissions from './pages/Financials/Commissions';
 import ReceiveMoneyPage from './pages/Financials/ReceiveMoneyPage';
+import ReceiveMoneyDetailPage from './pages/Financials/ReceiveMoneyDetailPage';
 
 // Growth Engine Pages
 import ReferralSettings from './pages/Growth/ReferralSettings';
@@ -139,6 +140,7 @@ function App() {
             <Route path="/growth/credit-ledger" element={<RewardsHub defaultTab="ledger" />} />
             <Route path="/growth/bonus-blocks" element={<RewardsHub defaultTab="blocked" />} />
             <Route path="/growth/bonus-schemes" element={<RewardsHub defaultTab="bonus" />} />
+            <Route path="/growth/receive-money-rewards" element={<RewardsHub defaultTab="receive-money" />} />
 
             {/* Financials (matching staging-admin Financials sub-menu) */}
             <Route path="/financials/rate-threshold" element={<RateManager />} />
@@ -151,6 +153,7 @@ function App() {
             <Route path="/financials/retail-transactions" element={<DebitLogs type="retail" />} />
             <Route path="/financials/biller-transactions" element={<DebitLogs />} />
             <Route path="/financials/receive-money" element={<ReceiveMoneyPage />} />
+            <Route path="/financials/receive-money/:id" element={<ReceiveMoneyDetailPage />} />
             <Route path="/financials/retail" element={<Navigate to="/financials/retail-transactions" replace />} />
             <Route path="/financials/mto" element={<Navigate to="/financials/mto-submissions" replace />} />
             <Route path="/financials/billers" element={<Navigate to="/financials/biller-transactions" replace />} />

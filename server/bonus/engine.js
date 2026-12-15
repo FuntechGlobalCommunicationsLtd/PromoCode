@@ -90,8 +90,24 @@ function computeAmount(scheme, baseAmount) {
     } else {
         amount = Number(scheme.credit_amount);
     }
+    const rules = parseCriteria(scheme.eligibility_rules);
+    const maxVal = Number(rules.maxBonusValue || 0);
+    const maxType = String(rules.maxBonusType || 'AMOUNT').toUpperCase();
+    const hasTxnBase = baseAmount !== null && baseAmount !== undefined && Number.isFinite(Number(baseAmount));
+    const txnBase = hasTxnBase ? Math.max(0, Number(baseAmount)) : null;
+
+    if (maxVal > 0) {
+        const maxCap = maxType === 'PERCENT' ? (txnBase !== null ? (txnBase * Math.min(100, maxVal)) / 100 : Infinity) : maxVal;
+        if (Number.isFinite(maxCap) && amount > maxCap) amount = maxCap;
+    }
+
     const cap = Number(scheme.max_award);
     if (cap > 0) amount = Math.min(amount, cap);
+
+    // Hard guardrail for REQUEST_MONEY: bonus can never exceed the total request amount
+    if (scheme.bonus_type === 'REQUEST_MONEY' && txnBase !== null && amount > txnBase) {
+        amount = txnBase;
+    }
     return roundFor(amount, currency);
 }
 
@@ -119,7 +135,32 @@ async function awardScheme(q, input) {
     }
     const ctx = { userId: user_id, amount: baseAmount, currency, transferId: event_id || transaction_id || null, event: !!input.event };
     const rules = await checkEligibility(q, scheme, ctx);
-    const amount = computeAmount(scheme, baseAmount);
+    let amount = computeAmount(scheme, baseAmount);
+
+    // For REQUEST_MONEY, treat Payer + Requester transactions on the same request (event_id) as ONE combined bonus pool:
+    // total bonuses across both transactions cannot exceed the configured maximum cap or the request amount.
+    if (scheme.bonus_type === 'REQUEST_MONEY' && event_id) {
+        const hasTxnBase = baseAmount !== null && baseAmount !== undefined && Number.isFinite(Number(baseAmount));
+        const txnBase = hasTxnBase ? Math.max(0, Number(baseAmount)) : Infinity;
+        const maxVal = Number(rules.maxBonusValue || scheme.max_award || 0);
+        const maxType = String(rules.maxBonusType || 'AMOUNT').toUpperCase();
+        const configuredCap = maxVal > 0
+            ? (maxType === 'PERCENT' ? (Number.isFinite(txnBase) ? (txnBase * Math.min(100, maxVal)) / 100 : Infinity) : maxVal)
+            : Infinity;
+        const combinedCap = Math.min(txnBase, configuredCap);
+        if (Number.isFinite(combinedCap)) {
+            const awardedRow = await q.get(
+                `SELECT COALESCE(SUM(amount), 0) AS total FROM credit_ledger
+                 WHERE scheme_id = ? AND type = 'EARNED' AND COALESCE(reason_code, '') <> 'BONUS_RETURNED'
+                 AND (reference_id = ? OR reference_id LIKE ?)`,
+                [scheme.id, `evt:${scheme.id}:${event_id}`, `evt:${scheme.id}:%:${event_id}`],
+            );
+            const alreadyAwarded = Number(awardedRow?.total || 0);
+            const remaining = Math.max(0, combinedCap - alreadyAwarded);
+            amount = roundFor(Math.min(amount, remaining), scheme.currency || 'GBP');
+        }
+    }
+
     if (!(amount > 0)) throw new Reject(400, 'ZERO_AMOUNT', `The bonus from "${scheme.name}" works out at 0 for this activity, so nothing was awarded.`);
 
     let refId = event_id ? `evt:${scheme.id}:${event_id}` : idempotency_key ? `idem_${idempotency_key}` : (transaction_id || null);

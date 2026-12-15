@@ -463,6 +463,53 @@ app.post('/api/rate-audit-log', (req, res) => {
     stmt.finalize();
 });
 
+// --- Receive Money Admin Mirror API (Reads from local Rhemito-UI DB — zero Mito Staging writes) ---
+const RHEMITO_API_URL = (process.env.RHEMITO_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
+
+app.get('/api/admin/receive-money', async (req, res) => {
+    try {
+        const qs = new URLSearchParams();
+        for (const key of ['StartDate', 'EndDate', 'Status', 'SearchingText', 'PageNo', 'PageSize']) {
+            if (req.query[key] !== undefined && req.query[key] !== '') {
+                qs.set(key, String(req.query[key]));
+            }
+        }
+        const url = `${RHEMITO_API_URL}/api/admin/receive-money${qs.toString() ? `?${qs.toString()}` : ''}`;
+        const upstream = await fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(4000),
+        });
+        const body = await upstream.json();
+        return res.status(upstream.status).json(body);
+    } catch (err) {
+        return res.json({
+            data: [],
+            totalCount: 0,
+            totalPages: 1,
+            pageNo: Number(req.query.PageNo) || 1,
+            pageSize: Number(req.query.PageSize) || 10,
+            offline: true,
+            warning: `Could not reach local Rhemito-UI server at ${RHEMITO_API_URL}.`,
+        });
+    }
+});
+
+app.get('/api/admin/receive-money/:id', async (req, res) => {
+    try {
+        const url = `${RHEMITO_API_URL}/api/admin/receive-money/${encodeURIComponent(req.params.id)}`;
+        const upstream = await fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(4000),
+        });
+        const body = await upstream.json();
+        return res.status(upstream.status).json(body);
+    } catch (err) {
+        return res.status(503).json({
+            error: `Could not reach local Rhemito-UI server at ${RHEMITO_API_URL}.`,
+        });
+    }
+});
+
 // --- Partner Integrations Module (Standardized FURP Migration) ---
 require('./partnerIntegrations/routes')(app, dbq);
 

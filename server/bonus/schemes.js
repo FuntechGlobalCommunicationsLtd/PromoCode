@@ -122,6 +122,67 @@ async function validateScheme(q, body, { id, existing } = {}) {
     if (rules.oneTimeOnly === undefined) rules.oneTimeOnly = true;
     if (!Array.isArray(rules.segments) || !rules.segments.length) rules.segments = [type === 'LOYALTY_CREDIT' ? 'existing_customers' : 'all'];
     if (type === 'LOYALTY_CREDIT') rules.segments = ['existing_customers']; // D2: always existing customers
+    const senderRewardType = String(body.sender_reward_type || rules.senderRewardType || 'FIXED').toUpperCase();
+    if (!['FIXED', 'PERCENTAGE'].includes(senderRewardType)) fields.sender_reward_type = 'Choose Fixed amount or Percentage.';
+    rules.senderRewardType = senderRewardType;
+
+    if (body.sender_reward !== undefined && !blank(body.sender_reward)) {
+        const sr = Number(body.sender_reward);
+        if (Number.isNaN(sr) || sr < 0) fields.sender_reward = 'Enter 0 or more.';
+        else rules.senderReward = round2(sr);
+    }
+    if (body.sender_reward_percentage !== undefined && !blank(body.sender_reward_percentage)) {
+        const sp = Number(body.sender_reward_percentage);
+        if (Number.isNaN(sp) || sp < 0 || sp > 100) fields.sender_reward_percentage = 'Payer discount percentage must be between 0% and 100%.';
+        else rules.senderRewardPercentage = round2(sp);
+    }
+    if (body.claim_expiry_days !== undefined && !blank(body.claim_expiry_days)) {
+        if (!isInt(body.claim_expiry_days, 1, 730)) fields.claim_expiry_days = 'Enter a whole number of days from 1 to 730.';
+        else rules.claimExpiryDays = Number(body.claim_expiry_days);
+    }
+
+    // Maximum combined bonus (Requester + Payer) per request (Amount or %, % <= 100)
+    const maxBonusType = String(body.max_bonus_type || rules.maxBonusType || 'AMOUNT').toUpperCase();
+    if (!['AMOUNT', 'PERCENT'].includes(maxBonusType)) fields.max_bonus_type = 'Choose Amount or %.';
+
+    const rawMaxVal = body.max_bonus_value !== undefined ? body.max_bonus_value : rules.maxBonusValue;
+    const maxBonusVal = blank(rawMaxVal) ? 0 : Number(rawMaxVal);
+
+    if (Number.isNaN(maxBonusVal) || maxBonusVal < 0) {
+        fields.max_bonus_value = 'Maximum bonus must be 0 or more.';
+    } else if (maxBonusType === 'PERCENT' && maxBonusVal > 100) {
+        fields.max_bonus_value = 'Maximum bonus percentage cannot exceed 100%.';
+    }
+    if (
+        !fields.max_bonus_value &&
+        type === 'REQUEST_MONEY' &&
+        method === 'FIXED' &&
+        senderRewardType === 'FIXED' &&
+        maxBonusType === 'AMOUNT' &&
+        maxBonusVal > 0
+    ) {
+        const combinedFixed = round2((Number(body.credit_amount) || 0) + (Number(rules.senderReward) || 0));
+        if (combinedFixed > maxBonusVal) {
+            fields.max_bonus_value = `Combined Requester + Payer bonus (${formatMoney(combinedFixed, currency)}) cannot exceed the maximum bonus cap (${formatMoney(maxBonusVal, currency)}).`;
+        }
+    }
+    if (
+        !fields.max_bonus_value &&
+        type === 'REQUEST_MONEY' &&
+        method === 'PERCENTAGE' &&
+        senderRewardType === 'PERCENTAGE'
+    ) {
+        const combinedPct = round2((Number(body.commission_percentage) || 0) + (Number(rules.senderRewardPercentage) || 0));
+        if (combinedPct > 100) {
+            fields.sender_reward_percentage = `Combined Requester + Payer percentage (${combinedPct}%) cannot exceed 100%.`;
+        } else if (maxBonusType === 'PERCENT' && maxBonusVal > 0 && combinedPct > maxBonusVal) {
+            fields.max_bonus_value = `Combined Requester + Payer percentage (${combinedPct}%) cannot exceed the maximum bonus cap (${maxBonusVal}%).`;
+        }
+    }
+    delete rules.minBonusType;
+    delete rules.minBonusValue;
+    rules.maxBonusType = maxBonusType;
+    rules.maxBonusValue = maxBonusVal > 0 ? round2(maxBonusVal) : 0;
 
     let dateError = null;
     if (!body.start_date) fields.start_date = 'Choose a start date.';
@@ -134,6 +195,15 @@ async function validateScheme(q, body, { id, existing } = {}) {
     const status = String(body.status || (existing ? existing.status : 'ACTIVE')).toUpperCase();
     const keepsStoredEnded = existing && existing.status === 'EXPIRED' && status === 'EXPIRED'; // editing an ended scheme keeps its stored status
     if (!keepsStoredEnded && !['ACTIVE', 'INACTIVE'].includes(status)) fields.status = 'Choose Active or Inactive.';
+
+    // One active (non-ended) REQUEST_MONEY bonus scheme per currency
+    if (type === 'REQUEST_MONEY' && status === 'ACTIVE') {
+        const clash = await q.get(
+            `SELECT id FROM bonus_schemes WHERE bonus_type = 'REQUEST_MONEY' AND UPPER(currency) = ? AND status = 'ACTIVE' AND (end_date IS NULL OR end_date = '' OR end_date >= ?) AND id <> ?`,
+            [currency, ukToday(), id || -1],
+        );
+        if (clash) fields.currency = `An active Receive Money reward already exists for ${currency}. Deactivate that one first.`;
+    }
 
     if (Object.keys(fields).length) {
         const first = Object.keys(fields)[0];
@@ -176,17 +246,26 @@ async function awardStats(q) {
     return out;
 }
 
-const present = (s, stats = {}) => ({
-    ...s,
-    eligibility_rules: parseCriteria(s.eligibility_rules),
-    tiers: parseCriteria(s.tiers || '[]'),
-    is_tiered: !!s.is_tiered,
-    display_status: displayStatus(s),
-    is_legacy: s.bonus_type === 'REFERRAL_CREDIT',
-    awards_count: (stats[s.id] && stats[s.id].awards_count) || 0,
-    issued_by_currency: (stats[s.id] && stats[s.id].issued_by_currency) || {},
-    summary: s.bonus_type === 'REFERRAL_CREDIT' ? null : summaryLine(s),
-});
+const present = (s, stats = {}) => {
+    const parsedRules = parseCriteria(s.eligibility_rules);
+    return {
+        ...s,
+        eligibility_rules: parsedRules,
+        tiers: parseCriteria(s.tiers || '[]'),
+        is_tiered: !!s.is_tiered,
+        display_status: displayStatus(s),
+        is_legacy: s.bonus_type === 'REFERRAL_CREDIT',
+        awards_count: (stats[s.id] && stats[s.id].awards_count) || 0,
+        issued_by_currency: (stats[s.id] && stats[s.id].issued_by_currency) || {},
+        summary: s.bonus_type === 'REFERRAL_CREDIT' ? null : summaryLine(s),
+        sender_reward_type: parsedRules?.senderRewardType || 'FIXED',
+        sender_reward: Number(parsedRules?.senderReward || 0),
+        sender_reward_percentage: Number(parsedRules?.senderRewardPercentage || 0),
+        claim_expiry_days: Number(parsedRules?.claimExpiryDays || 90),
+        max_bonus_type: parsedRules?.maxBonusType || 'AMOUNT',
+        max_bonus_value: Number(parsedRules?.maxBonusValue || s.max_award || 0),
+    };
+};
 
 function registerSchemeRoutes(app, q, { wrap, ports }) {
     const actor = (req) => ports.adminIdentity(req).name;

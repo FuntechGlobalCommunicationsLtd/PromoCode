@@ -9,6 +9,7 @@ import ReferralTracking from '../Growth/ReferralTracking';
 import UserCreditLedger from '../Bonus/UserCreditLedger';
 import BonusBlocks from '../Bonus/BonusBlocks';
 import BonusSchemeManager from '../Bonus/BonusSchemeManager';
+import ReceiveMoneyRewardsPanel from '../Bonus/ReceiveMoneyRewardsPanel';
 import RateAuditLog from './RateAuditLog';
 
 // Figma SVG assets
@@ -28,6 +29,7 @@ const REWARD_TABS = [
   { id: 'referral', label: 'Referral Settings', tip: 'Manage Refer & Earn rules (send currency or corridor). Activate, deactivate, or archive rules here.' },
   { id: 'performance', label: 'Referral Performance', tip: 'Aggregate referral KPIs for the selected date range. Drill into Tracking for individual journeys.' },
   { id: 'tracking', label: 'Referral Tracking', tip: 'Search referral journeys. Approve Not eligible cases with a reason of at least 10 characters.' },
+  { id: 'receive-money', label: 'Receive Money', tip: 'One active Request & Earn reward per currency. Requester bonus is added to payout; payer gets bonus credit.' },
   { id: 'ledger', label: 'Bonus Wallet / Ledger', tip: 'Audit one bonus balance per customer and currency. Filter by source (referral / scheme / manual). Export CSV or post manual credit.' },
   { id: 'blocked', label: 'Blocked Customers', tip: 'Customers blocked from earning bonus after cancel/refund strikes. Lift a block only after Master Admin risk review.' },
   { id: 'bonus', label: 'Bonus Scheme Manager', tip: 'Manage rule-based bonus schemes (threshold, loyalty, request-money) and audience segments. Referral rewards stay under Referral Settings.' },
@@ -58,6 +60,14 @@ const CATEGORY_CARDS = [
     activeIcon: iconUsersActive,
     defaultTab: 'referral',
     tabs: ['referral', 'performance', 'tracking'],
+  },
+  {
+    id: 'receive-money',
+    label: 'Receive Money',
+    icon: iconExcellence,
+    activeIcon: iconExcellenceActive,
+    defaultTab: 'receive-money',
+    tabs: ['receive-money'],
   },
   {
     id: 'site-configurations',
@@ -364,6 +374,7 @@ const RewardsHub = ({ defaultTab = 'sites' }) => {
           {activeTab === 'referral' && <ReferralSettings />}
           {activeTab === 'performance' && <ReferralPerformance />}
           {activeTab === 'tracking' && <ReferralTracking />}
+          {activeTab === 'receive-money' && <ReceiveMoneyRewardsPanel />}
           {activeTab === 'ledger' && <UserCreditLedger />}
           {activeTab === 'blocked' && <BonusBlocks />}
           {activeTab === 'bonus' && <BonusSchemeManager />}
