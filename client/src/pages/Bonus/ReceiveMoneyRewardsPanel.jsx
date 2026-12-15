@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
 const CURRENCIES = ['GBP', 'EUR', 'USD', 'NGN', 'KES', 'GHS', 'ZAR', 'CAD', 'AUD', 'INR'];
+const CURRENCY_SYMBOLS = {
+  GBP: '£',
+  EUR: '€',
+  USD: '$',
+  NGN: '₦',
+  KES: 'KSh',
+  GHS: 'GH₵',
+  ZAR: 'R',
+  CAD: 'CA$',
+  AUD: 'A$',
+  INR: '₹',
+};
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const nextYearIso = () => {
@@ -30,6 +42,7 @@ const emptyForm = () => ({
 
 const ReceiveMoneyRewardsPanel = () => {
   const [rows, setRows] = useState([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -57,6 +70,79 @@ const ReceiveMoneyRewardsPanel = () => {
   }, [load]);
 
   const setField = (patch) => setForm((prev) => ({ ...prev, ...patch }));
+
+  // Live real-time cap & percentage validation so admin sees errors immediately while typing
+  const liveValidationError = (() => {
+    const maxVal = form.max_bonus_value === '' ? 0 : Number(form.max_bonus_value);
+    const reqPct = form.commission_type === 'PERCENTAGE' ? Number(form.commission_percentage) || 0 : 0;
+    const payerPct = form.sender_reward_type === 'PERCENTAGE' ? Number(form.sender_reward_percentage) || 0 : 0;
+    const reqAmt = form.commission_type === 'FIXED' ? Number(form.credit_amount) || 0 : 0;
+    const payerAmt = form.sender_reward_type === 'FIXED' ? Number(form.sender_reward) || 0 : 0;
+
+    if (form.max_bonus_type === 'PERCENT' && maxVal > 100) {
+      return 'Maximum combined bonus percentage cannot exceed 100%.';
+    }
+    if (form.commission_type === 'PERCENTAGE' && reqPct > 100) {
+      return 'Requester bonus percentage cannot exceed 100%.';
+    }
+    if (form.sender_reward_type === 'PERCENTAGE' && payerPct > 100) {
+      return 'Payer discount percentage cannot exceed 100%.';
+    }
+    if (form.commission_type === 'PERCENTAGE' && form.sender_reward_type === 'PERCENTAGE') {
+      const totalPct = Math.round((reqPct + payerPct) * 100) / 100;
+      if (totalPct > 100) {
+        return `Combined Requester (${reqPct}%) + Payer (${payerPct}%) = ${totalPct}% cannot exceed 100%.`;
+      }
+      if (form.max_bonus_type === 'PERCENT' && maxVal > 0 && totalPct > maxVal) {
+        return `Combined Requester (${reqPct}%) + Payer (${payerPct}%) = ${totalPct}% cannot exceed the maximum combined bonus (${maxVal}%).`;
+      }
+    }
+    if (form.max_bonus_type === 'PERCENT' && maxVal > 0) {
+      if (form.commission_type === 'PERCENTAGE' && reqPct > maxVal) {
+        return `Requester bonus (${reqPct}%) cannot exceed the maximum combined bonus (${maxVal}%).`;
+      }
+      if (form.sender_reward_type === 'PERCENTAGE' && payerPct > maxVal) {
+        return `Payer discount (${payerPct}%) cannot exceed the maximum combined bonus (${maxVal}%).`;
+      }
+    }
+    if (form.max_bonus_type === 'AMOUNT' && maxVal > 0) {
+      if (form.commission_type === 'FIXED' && reqAmt > maxVal) {
+        return `Requester bonus (${form.currency} ${reqAmt.toFixed(2)}) cannot exceed the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}).`;
+      }
+      if (form.sender_reward_type === 'FIXED' && payerAmt > maxVal) {
+        return `Payer discount (${form.currency} ${payerAmt.toFixed(2)}) cannot exceed the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}).`;
+      }
+      if (form.commission_type === 'FIXED' && form.sender_reward_type === 'FIXED') {
+        const totalAmt = Math.round((reqAmt + payerAmt) * 100) / 100;
+        if (totalAmt > maxVal) {
+          return `Combined Requester + Payer (${form.currency} ${totalAmt.toFixed(2)}) cannot exceed the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}).`;
+        }
+      }
+      if (form.commission_type === 'FIXED' && reqAmt >= maxVal && form.sender_reward_type === 'PERCENTAGE' && payerPct > 0) {
+        return `Requester bonus (${form.currency} ${reqAmt.toFixed(2)}) already reaches the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}), leaving no room for Payer discount (${payerPct}%).`;
+      }
+      if (form.sender_reward_type === 'FIXED' && payerAmt >= maxVal && form.commission_type === 'PERCENTAGE' && reqPct > 0) {
+        return `Payer discount (${form.currency} ${payerAmt.toFixed(2)}) already reaches the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}), leaving no room for Requester bonus (${reqPct}%).`;
+      }
+    }
+
+    // Calculated check at Minimum request amount (covers mixed Amount + % combinations)
+    const minReq = Number(form.min_transaction_threshold) || 0;
+    if (minReq > 0) {
+      const reqAtMin = form.commission_type === 'PERCENTAGE' ? Math.round((minReq * reqPct)) / 100 : reqAmt;
+      const payerAtMin = form.sender_reward_type === 'PERCENTAGE' ? Math.round((minReq * payerPct)) / 100 : payerAmt;
+      const totalAtMin = Math.round((reqAtMin + payerAtMin) * 100) / 100;
+      const capAtMin = maxVal > 0
+        ? (form.max_bonus_type === 'PERCENT' ? Math.round((minReq * maxVal)) / 100 : maxVal)
+        : minReq;
+      const effectiveCapAtMin = Math.min(minReq, capAtMin);
+      if (totalAtMin > effectiveCapAtMin) {
+        const sym = CURRENCY_SYMBOLS[form.currency] || `${form.currency} `;
+        return `At minimum request (${sym}${minReq.toFixed(2)}), Requester (${sym}${reqAtMin.toFixed(2)}) + Payer (${sym}${payerAtMin.toFixed(2)}) = ${sym}${totalAtMin.toFixed(2)} exceeds the maximum combined bonus (${sym}${effectiveCapAtMin.toFixed(2)}).`;
+      }
+    }
+    return '';
+  })();
 
   const openCreate = () => {
     setEditingId(null);
@@ -340,18 +426,21 @@ const ReceiveMoneyRewardsPanel = () => {
               </button>
             </div>
             <form onSubmit={handleSave}>
-              {modalError && (
+              {(liveValidationError || modalError) && (
                 <div
+                  role="alert"
                   style={{
                     marginBottom: 16,
                     padding: '10px 14px',
                     borderRadius: 6,
                     fontSize: '0.84rem',
+                    fontWeight: 600,
                     background: '#fde7e9',
+                    border: '1px solid #f1aeb5',
                     color: '#a4262c',
                   }}
                 >
-                  {modalError}
+                  {liveValidationError || modalError}
                 </div>
               )}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
@@ -380,7 +469,7 @@ const ReceiveMoneyRewardsPanel = () => {
                     Rhemito staging and Trust widget staging both show this reward for requests in this currency.
                   </p>
                 </div>
-                <div style={{ gridColumn: '1 / -1' }}>
+                <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
                     Maximum combined bonus (Requester + Payer)
                   </label>
@@ -406,6 +495,37 @@ const ReceiveMoneyRewardsPanel = () => {
                   </div>
                   <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
                     Combined Requester + Payer bonus for one request cannot exceed this cap or the request amount. % cannot exceed 100.
+                  </p>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
+                    Minimum request ({form.currency})
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', borderRadius: 6, border: '1px solid #e2e8f0', background: '#fff', overflow: 'hidden' }}>
+                    <span
+                      style={{
+                        padding: '9px 12px',
+                        background: '#f8fafc',
+                        borderRight: '1px solid #e2e8f0',
+                        fontSize: '0.88rem',
+                        fontWeight: 600,
+                        color: '#475569',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {CURRENCY_SYMBOLS[form.currency] || form.currency}
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={form.min_transaction_threshold}
+                      onChange={(e) => setField({ min_transaction_threshold: e.target.value })}
+                      style={{ flex: 1, minWidth: 0, padding: '9px 12px', border: 'none', outline: 'none', fontSize: '0.88rem' }}
+                    />
+                  </div>
+                  <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
+                    The request must be at least this amount. 0 means any amount.
                   </p>
                 </div>
                 <div>
@@ -503,21 +623,6 @@ const ReceiveMoneyRewardsPanel = () => {
                 )}
                 <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                    Minimum request
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={form.min_transaction_threshold}
-                    onChange={(e) => setField({ min_transaction_threshold: e.target.value })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', fontSize: '0.88rem' }}
-                  />
-                  <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
-                    The request must be at least this amount. 0 means any amount.
-                  </p>
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
                     Bonus credit stays valid (days) <span style={{ color: '#ef4444' }}>*</span>
                   </label>
                   <input
@@ -578,8 +683,16 @@ const ReceiveMoneyRewardsPanel = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
-                  style={{ padding: '8px 18px', borderRadius: 6, border: 'none', background: '#FB4B14', color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+                  disabled={saving || Boolean(liveValidationError)}
+                  style={{
+                    padding: '8px 18px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: saving || liveValidationError ? '#cbd5e1' : '#FB4B14',
+                    color: '#fff',
+                    fontWeight: 600,
+                    cursor: saving || liveValidationError ? 'not-allowed' : 'pointer',
+                  }}
                 >
                   {saving ? 'Saving…' : editingId ? 'Save changes' : 'Create reward'}
                 </button>
@@ -590,6 +703,20 @@ const ReceiveMoneyRewardsPanel = () => {
       )}
 
       <div className="panel">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#323130' }}>Existing rewards</h3>
+          {rows.some((r) => ['Ended', 'Archived'].includes(r.display_status)) && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', color: '#605e5c', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showHistory}
+                onChange={(e) => setShowHistory(e.target.checked)}
+                style={{ accentColor: '#FB4B14' }}
+              />
+              Show ended &amp; archived ({rows.filter((r) => ['Ended', 'Archived'].includes(r.display_status)).length})
+            </label>
+          )}
+        </div>
         <div style={{ overflowX: 'auto', border: '1px solid #edebe9', borderRadius: 8 }}>
           <table className="table-container">
             <thead>
@@ -606,65 +733,81 @@ const ReceiveMoneyRewardsPanel = () => {
             <tbody>
               {loading ? (
                 <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24 }}>Loading…</td></tr>
-              ) : rows.length === 0 ? (
-                <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24, color: '#605e5c' }}>No Receive Money rewards configured yet.</td></tr>
-              ) : (
-                rows.map((row) => (
-                  <tr key={row.id}>
-                    <td style={{ fontWeight: 600 }}>{row.name}</td>
-                    <td>{row.currency}</td>
-                    <td>
-                      <div>
-                        {String(row.commission_type).toUpperCase() === 'PERCENTAGE'
-                          ? `${row.commission_percentage}%`
-                          : `${row.currency} ${Number(row.credit_amount || 0).toFixed(2)}`}
-                      </div>
-                      {Number(row.max_bonus_value || 0) > 0 && (
-                        <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: 2 }}>
-                          Max combined: {row.max_bonus_type === 'PERCENT'
-                            ? `${row.max_bonus_value}%`
-                            : `${row.currency} ${Number(row.max_bonus_value).toFixed(2)}`}
+              ) : (() => {
+                const visibleRows = showHistory
+                  ? rows
+                  : rows.filter((r) => !['Ended', 'Archived'].includes(r.display_status));
+                if (visibleRows.length === 0) {
+                  return (
+                    <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24, color: '#605e5c' }}>No active Receive Money rewards configured yet. Click &ldquo;+ Create reward&rdquo; to add one.</td></tr>
+                  );
+                }
+                return visibleRows.map((row) => {
+                  const ds = row.display_status || row.status;
+                  const isArchived = ds === 'Archived' || String(row.status).toUpperCase() === 'ARCHIVED';
+                  const isEnded = ds === 'Ended';
+                  const isLiveActive = !isArchived && !isEnded && String(row.status).toUpperCase() === 'ACTIVE';
+                  return (
+                    <tr key={row.id}>
+                      <td style={{ fontWeight: 600 }}>{row.name}</td>
+                      <td>{row.currency}</td>
+                      <td>
+                        <div>
+                          {String(row.commission_type).toUpperCase() === 'PERCENTAGE'
+                            ? `${row.commission_percentage}%`
+                            : `${row.currency} ${Number(row.credit_amount || 0).toFixed(2)}`}
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      {String(row.sender_reward_type || row.eligibility_rules?.senderRewardType || 'FIXED').toUpperCase() === 'PERCENTAGE'
-                        ? `${Number(row.sender_reward_percentage ?? row.eligibility_rules?.senderRewardPercentage ?? 0)}% off`
-                        : `${row.currency} ${Number(row.sender_reward || 0).toFixed(2)}`}
-                    </td>
-                    <td>{row.currency} {Number(row.min_transaction_threshold || 0).toFixed(2)}</td>
-                    <td>{row.display_status || row.status}</td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(row)}
-                          style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid #FB4B14', background: '#fff', color: '#FB4B14', cursor: 'pointer', fontSize: '0.8rem' }}
-                        >
-                          Edit
-                        </button>
-                        {String(row.status).toUpperCase() === 'ACTIVE' ? (
-                          <button
-                            type="button"
-                            onClick={() => toggleStatus(row, 'INACTIVE')}
-                            style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid #c4314b', background: '#fff', color: '#c4314b', cursor: 'pointer', fontSize: '0.8rem' }}
-                          >
-                            Deactivate
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => toggleStatus(row, 'ACTIVE')}
-                            style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid #107c10', background: '#fff', color: '#107c10', cursor: 'pointer', fontSize: '0.8rem' }}
-                          >
-                            Activate
-                          </button>
+                        {Number(row.max_bonus_value || 0) > 0 && (
+                          <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: 2 }}>
+                            Max combined: {row.max_bonus_type === 'PERCENT'
+                              ? `${row.max_bonus_value}%`
+                              : `${row.currency} ${Number(row.max_bonus_value).toFixed(2)}`}
+                          </div>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
+                      </td>
+                      <td>
+                        {String(row.sender_reward_type || row.eligibility_rules?.senderRewardType || 'FIXED').toUpperCase() === 'PERCENTAGE'
+                          ? `${Number(row.sender_reward_percentage ?? row.eligibility_rules?.senderRewardPercentage ?? 0)}% off`
+                          : `${row.currency} ${Number(row.sender_reward || 0).toFixed(2)}`}
+                      </td>
+                      <td>{row.currency} {Number(row.min_transaction_threshold || 0).toFixed(2)}</td>
+                      <td>{ds}</td>
+                      <td>
+                        {isArchived ? (
+                          <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>—</span>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(row)}
+                              style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid #FB4B14', background: '#fff', color: '#FB4B14', cursor: 'pointer', fontSize: '0.8rem' }}
+                            >
+                              Edit
+                            </button>
+                            {isLiveActive ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleStatus(row, 'INACTIVE')}
+                                style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid #c4314b', background: '#fff', color: '#c4314b', cursor: 'pointer', fontSize: '0.8rem' }}
+                              >
+                                Deactivate
+                              </button>
+                            ) : !isEnded ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleStatus(row, 'ACTIVE')}
+                                style={{ padding: '4px 10px', borderRadius: 4, border: '1px solid #107c10', background: '#fff', color: '#107c10', cursor: 'pointer', fontSize: '0.8rem' }}
+                              >
+                                Activate
+                              </button>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                });
+              })()}
             </tbody>
           </table>
         </div>
