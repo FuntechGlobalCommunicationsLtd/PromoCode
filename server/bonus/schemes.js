@@ -122,26 +122,33 @@ async function validateScheme(q, body, { id, existing } = {}) {
     if (rules.oneTimeOnly === undefined) rules.oneTimeOnly = true;
     if (!Array.isArray(rules.segments) || !rules.segments.length) rules.segments = [type === 'LOYALTY_CREDIT' ? 'existing_customers' : 'all'];
     if (type === 'LOYALTY_CREDIT') rules.segments = ['existing_customers']; // D2: always existing customers
-    const senderRewardType = String(body.sender_reward_type || rules.senderRewardType || 'FIXED').toUpperCase();
-    if (!['FIXED', 'PERCENTAGE'].includes(senderRewardType)) fields.sender_reward_type = 'Choose Fixed amount or Percentage.';
-    rules.senderRewardType = senderRewardType;
+    // Sender/payer discounts are disabled for REQUEST_MONEY — only the requester earns a bonus.
+    if (type === 'REQUEST_MONEY') {
+        rules.senderRewardType = 'FIXED';
+        rules.senderReward = 0;
+        rules.senderRewardPercentage = 0;
+    } else {
+        const senderRewardType = String(body.sender_reward_type || rules.senderRewardType || 'FIXED').toUpperCase();
+        if (!['FIXED', 'PERCENTAGE'].includes(senderRewardType)) fields.sender_reward_type = 'Choose Fixed amount or Percentage.';
+        rules.senderRewardType = senderRewardType;
 
-    if (body.sender_reward !== undefined && !blank(body.sender_reward)) {
-        const sr = Number(body.sender_reward);
-        if (Number.isNaN(sr) || sr < 0) fields.sender_reward = 'Enter 0 or more.';
-        else rules.senderReward = round2(sr);
-    }
-    if (body.sender_reward_percentage !== undefined && !blank(body.sender_reward_percentage)) {
-        const sp = Number(body.sender_reward_percentage);
-        if (Number.isNaN(sp) || sp < 0 || sp > 100) fields.sender_reward_percentage = 'Payer discount percentage must be between 0% and 100%.';
-        else rules.senderRewardPercentage = round2(sp);
+        if (body.sender_reward !== undefined && !blank(body.sender_reward)) {
+            const sr = Number(body.sender_reward);
+            if (Number.isNaN(sr) || sr < 0) fields.sender_reward = 'Enter 0 or more.';
+            else rules.senderReward = round2(sr);
+        }
+        if (body.sender_reward_percentage !== undefined && !blank(body.sender_reward_percentage)) {
+            const sp = Number(body.sender_reward_percentage);
+            if (Number.isNaN(sp) || sp < 0 || sp > 100) fields.sender_reward_percentage = 'Payer discount percentage must be between 0% and 100%.';
+            else rules.senderRewardPercentage = round2(sp);
+        }
     }
     if (body.claim_expiry_days !== undefined && !blank(body.claim_expiry_days)) {
         if (!isInt(body.claim_expiry_days, 1, 730)) fields.claim_expiry_days = 'Enter a whole number of days from 1 to 730.';
         else rules.claimExpiryDays = Number(body.claim_expiry_days);
     }
 
-    // Maximum combined bonus (Requester + Payer) per request (Amount or %, % <= 100)
+    // Maximum requester bonus per request (Amount or %, % <= 100)
     const maxBonusType = String(body.max_bonus_type || rules.maxBonusType || 'AMOUNT').toUpperCase();
     if (!['AMOUNT', 'PERCENT'].includes(maxBonusType)) fields.max_bonus_type = 'Choose Amount or %.';
 
@@ -153,57 +160,28 @@ async function validateScheme(q, body, { id, existing } = {}) {
     } else if (maxBonusType === 'PERCENT' && maxBonusVal > 100) {
         fields.max_bonus_value = 'Maximum bonus percentage cannot exceed 100%.';
     }
-    // Single-side and combined cap checks against Maximum combined bonus (Requester + Payer)
+    // Requester cap checks against Maximum bonus
     if (!fields.max_bonus_value && type === 'REQUEST_MONEY') {
         const reqPct = method === 'PERCENTAGE' ? Number(body.commission_percentage) || 0 : 0;
-        const payerPct = senderRewardType === 'PERCENTAGE' ? Number(rules.senderRewardPercentage) || 0 : 0;
         const reqAmt = method === 'FIXED' ? Number(body.credit_amount) || 0 : 0;
-        const payerAmt = senderRewardType === 'FIXED' ? Number(rules.senderReward) || 0 : 0;
 
-        if (maxBonusType === 'PERCENT' && maxBonusVal > 0) {
-            if (method === 'PERCENTAGE' && reqPct > maxBonusVal) {
-                fields.commission_percentage = `Requester bonus (${reqPct}%) cannot exceed the maximum combined bonus (${maxBonusVal}%).`;
-            }
-            if (senderRewardType === 'PERCENTAGE' && payerPct > maxBonusVal) {
-                fields.sender_reward_percentage = `Payer discount (${payerPct}%) cannot exceed the maximum combined bonus (${maxBonusVal}%).`;
-            }
-            if (method === 'PERCENTAGE' && senderRewardType === 'PERCENTAGE' && round2(reqPct + payerPct) > maxBonusVal) {
-                fields.sender_reward_percentage = `Combined Requester (${reqPct}%) + Payer (${payerPct}%) = ${round2(reqPct + payerPct)}% cannot exceed the maximum combined bonus (${maxBonusVal}%).`;
-            }
+        if (maxBonusType === 'PERCENT' && maxBonusVal > 0 && method === 'PERCENTAGE' && reqPct > maxBonusVal) {
+            fields.commission_percentage = `Requester bonus (${reqPct}%) cannot exceed the maximum bonus (${maxBonusVal}%).`;
         }
-        if (method === 'PERCENTAGE' && senderRewardType === 'PERCENTAGE' && round2(reqPct + payerPct) > 100) {
-            fields.sender_reward_percentage = `Combined Requester + Payer percentage (${round2(reqPct + payerPct)}%) cannot exceed 100%.`;
-        }
-        if (maxBonusType === 'AMOUNT' && maxBonusVal > 0) {
-            if (method === 'FIXED' && reqAmt > maxBonusVal) {
-                fields.credit_amount = `Requester bonus (${formatMoney(reqAmt, currency)}) cannot exceed the maximum combined bonus (${formatMoney(maxBonusVal, currency)}).`;
-            }
-            if (senderRewardType === 'FIXED' && payerAmt > maxBonusVal) {
-                fields.sender_reward = `Payer discount (${formatMoney(payerAmt, currency)}) cannot exceed the maximum combined bonus (${formatMoney(maxBonusVal, currency)}).`;
-            }
-            if (method === 'FIXED' && senderRewardType === 'FIXED' && round2(reqAmt + payerAmt) > maxBonusVal) {
-                fields.max_bonus_value = `Combined Requester + Payer bonus (${formatMoney(round2(reqAmt + payerAmt), currency)}) cannot exceed the maximum combined bonus (${formatMoney(maxBonusVal, currency)}).`;
-            }
-            if (method === 'FIXED' && reqAmt >= maxBonusVal && senderRewardType === 'PERCENTAGE' && payerPct > 0) {
-                fields.sender_reward_percentage = `Requester bonus (${formatMoney(reqAmt, currency)}) already reaches the maximum combined bonus (${formatMoney(maxBonusVal, currency)}), leaving no room for Payer discount (${payerPct}%).`;
-            }
-            if (senderRewardType === 'FIXED' && payerAmt >= maxBonusVal && method === 'PERCENTAGE' && reqPct > 0) {
-                fields.sender_reward = `Payer discount (${formatMoney(payerAmt, currency)}) already reaches the maximum combined bonus (${formatMoney(maxBonusVal, currency)}), leaving no room for Requester bonus (${reqPct}%).`;
-            }
+        if (maxBonusType === 'AMOUNT' && maxBonusVal > 0 && method === 'FIXED' && reqAmt > maxBonusVal) {
+            fields.credit_amount = `Requester bonus (${formatMoney(reqAmt, currency)}) cannot exceed the maximum bonus (${formatMoney(maxBonusVal, currency)}).`;
         }
 
-        // Calculated check at Minimum request amount (covers mixed Fixed + % combinations)
+        // Calculated check at Minimum request amount
         const minReq = Number(body.min_transaction_threshold) || 0;
-        if (minReq > 0 && !fields.max_bonus_value && !fields.sender_reward && !fields.sender_reward_percentage && !fields.credit_amount && !fields.commission_percentage) {
+        if (minReq > 0 && !fields.max_bonus_value && !fields.credit_amount && !fields.commission_percentage) {
             const reqAtMin = method === 'PERCENTAGE' ? round2((minReq * reqPct) / 100) : reqAmt;
-            const payerAtMin = senderRewardType === 'PERCENTAGE' ? round2((minReq * payerPct) / 100) : payerAmt;
-            const totalAtMin = round2(reqAtMin + payerAtMin);
             const capAtMin = maxBonusVal > 0
                 ? (maxBonusType === 'PERCENT' ? round2((minReq * maxBonusVal) / 100) : maxBonusVal)
                 : minReq;
             const effectiveCapAtMin = Math.min(minReq, capAtMin);
-            if (totalAtMin > effectiveCapAtMin) {
-                fields.max_bonus_value = `At minimum request (${formatMoney(minReq, currency)}), Requester (${formatMoney(reqAtMin, currency)}) + Payer (${formatMoney(payerAtMin, currency)}) = ${formatMoney(totalAtMin, currency)} exceeds the maximum combined bonus (${formatMoney(effectiveCapAtMin, currency)}).`;
+            if (reqAtMin > effectiveCapAtMin) {
+                fields.max_bonus_value = `At minimum request (${formatMoney(minReq, currency)}), Requester bonus (${formatMoney(reqAtMin, currency)}) exceeds the maximum bonus (${formatMoney(effectiveCapAtMin, currency)}).`;
             }
         }
     }
@@ -286,9 +264,9 @@ const present = (s, stats = {}) => {
         awards_count: (stats[s.id] && stats[s.id].awards_count) || 0,
         issued_by_currency: (stats[s.id] && stats[s.id].issued_by_currency) || {},
         summary: s.bonus_type === 'REFERRAL_CREDIT' ? null : summaryLine(s),
-        sender_reward_type: parsedRules?.senderRewardType || 'FIXED',
-        sender_reward: Number(parsedRules?.senderReward || 0),
-        sender_reward_percentage: Number(parsedRules?.senderRewardPercentage || 0),
+        sender_reward_type: s.bonus_type === 'REQUEST_MONEY' ? 'FIXED' : (parsedRules?.senderRewardType || 'FIXED'),
+        sender_reward: s.bonus_type === 'REQUEST_MONEY' ? 0 : Number(parsedRules?.senderReward || 0),
+        sender_reward_percentage: s.bonus_type === 'REQUEST_MONEY' ? 0 : Number(parsedRules?.senderRewardPercentage || 0),
         claim_expiry_days: Number(parsedRules?.claimExpiryDays || 90),
         max_bonus_type: parsedRules?.maxBonusType || 'AMOUNT',
         max_bonus_value: Number(parsedRules?.maxBonusValue || s.max_award || 0),

@@ -30,9 +30,6 @@ const emptyForm = () => ({
   commission_percentage: '0',
   max_bonus_type: 'AMOUNT',
   max_bonus_value: '',
-  sender_reward_type: 'FIXED',
-  sender_reward: '2',
-  sender_reward_percentage: '0',
   min_transaction_threshold: '0',
   validity_days: '90',
   claim_expiry_days: '90',
@@ -75,70 +72,32 @@ const ReceiveMoneyRewardsPanel = () => {
   const liveValidationError = (() => {
     const maxVal = form.max_bonus_value === '' ? 0 : Number(form.max_bonus_value);
     const reqPct = form.commission_type === 'PERCENTAGE' ? Number(form.commission_percentage) || 0 : 0;
-    const payerPct = form.sender_reward_type === 'PERCENTAGE' ? Number(form.sender_reward_percentage) || 0 : 0;
     const reqAmt = form.commission_type === 'FIXED' ? Number(form.credit_amount) || 0 : 0;
-    const payerAmt = form.sender_reward_type === 'FIXED' ? Number(form.sender_reward) || 0 : 0;
 
     if (form.max_bonus_type === 'PERCENT' && maxVal > 100) {
-      return 'Maximum combined bonus percentage cannot exceed 100%.';
+      return 'Maximum bonus percentage cannot exceed 100%.';
     }
     if (form.commission_type === 'PERCENTAGE' && reqPct > 100) {
       return 'Requester bonus percentage cannot exceed 100%.';
     }
-    if (form.sender_reward_type === 'PERCENTAGE' && payerPct > 100) {
-      return 'Payer discount percentage cannot exceed 100%.';
+    if (form.max_bonus_type === 'PERCENT' && maxVal > 0 && form.commission_type === 'PERCENTAGE' && reqPct > maxVal) {
+      return `Requester bonus (${reqPct}%) cannot exceed the maximum bonus (${maxVal}%).`;
     }
-    if (form.commission_type === 'PERCENTAGE' && form.sender_reward_type === 'PERCENTAGE') {
-      const totalPct = Math.round((reqPct + payerPct) * 100) / 100;
-      if (totalPct > 100) {
-        return `Combined Requester (${reqPct}%) + Payer (${payerPct}%) = ${totalPct}% cannot exceed 100%.`;
-      }
-      if (form.max_bonus_type === 'PERCENT' && maxVal > 0 && totalPct > maxVal) {
-        return `Combined Requester (${reqPct}%) + Payer (${payerPct}%) = ${totalPct}% cannot exceed the maximum combined bonus (${maxVal}%).`;
-      }
-    }
-    if (form.max_bonus_type === 'PERCENT' && maxVal > 0) {
-      if (form.commission_type === 'PERCENTAGE' && reqPct > maxVal) {
-        return `Requester bonus (${reqPct}%) cannot exceed the maximum combined bonus (${maxVal}%).`;
-      }
-      if (form.sender_reward_type === 'PERCENTAGE' && payerPct > maxVal) {
-        return `Payer discount (${payerPct}%) cannot exceed the maximum combined bonus (${maxVal}%).`;
-      }
-    }
-    if (form.max_bonus_type === 'AMOUNT' && maxVal > 0) {
-      if (form.commission_type === 'FIXED' && reqAmt > maxVal) {
-        return `Requester bonus (${form.currency} ${reqAmt.toFixed(2)}) cannot exceed the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}).`;
-      }
-      if (form.sender_reward_type === 'FIXED' && payerAmt > maxVal) {
-        return `Payer discount (${form.currency} ${payerAmt.toFixed(2)}) cannot exceed the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}).`;
-      }
-      if (form.commission_type === 'FIXED' && form.sender_reward_type === 'FIXED') {
-        const totalAmt = Math.round((reqAmt + payerAmt) * 100) / 100;
-        if (totalAmt > maxVal) {
-          return `Combined Requester + Payer (${form.currency} ${totalAmt.toFixed(2)}) cannot exceed the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}).`;
-        }
-      }
-      if (form.commission_type === 'FIXED' && reqAmt >= maxVal && form.sender_reward_type === 'PERCENTAGE' && payerPct > 0) {
-        return `Requester bonus (${form.currency} ${reqAmt.toFixed(2)}) already reaches the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}), leaving no room for Payer discount (${payerPct}%).`;
-      }
-      if (form.sender_reward_type === 'FIXED' && payerAmt >= maxVal && form.commission_type === 'PERCENTAGE' && reqPct > 0) {
-        return `Payer discount (${form.currency} ${payerAmt.toFixed(2)}) already reaches the maximum combined bonus (${form.currency} ${maxVal.toFixed(2)}), leaving no room for Requester bonus (${reqPct}%).`;
-      }
+    if (form.max_bonus_type === 'AMOUNT' && maxVal > 0 && form.commission_type === 'FIXED' && reqAmt > maxVal) {
+      return `Requester bonus (${form.currency} ${reqAmt.toFixed(2)}) cannot exceed the maximum bonus (${form.currency} ${maxVal.toFixed(2)}).`;
     }
 
-    // Calculated check at Minimum request amount (covers mixed Amount + % combinations)
+    // Calculated check at Minimum request amount
     const minReq = Number(form.min_transaction_threshold) || 0;
     if (minReq > 0) {
       const reqAtMin = form.commission_type === 'PERCENTAGE' ? Math.round((minReq * reqPct)) / 100 : reqAmt;
-      const payerAtMin = form.sender_reward_type === 'PERCENTAGE' ? Math.round((minReq * payerPct)) / 100 : payerAmt;
-      const totalAtMin = Math.round((reqAtMin + payerAtMin) * 100) / 100;
       const capAtMin = maxVal > 0
         ? (form.max_bonus_type === 'PERCENT' ? Math.round((minReq * maxVal)) / 100 : maxVal)
         : minReq;
       const effectiveCapAtMin = Math.min(minReq, capAtMin);
-      if (totalAtMin > effectiveCapAtMin) {
+      if (reqAtMin > effectiveCapAtMin) {
         const sym = CURRENCY_SYMBOLS[form.currency] || `${form.currency} `;
-        return `At minimum request (${sym}${minReq.toFixed(2)}), Requester (${sym}${reqAtMin.toFixed(2)}) + Payer (${sym}${payerAtMin.toFixed(2)}) = ${sym}${totalAtMin.toFixed(2)} exceeds the maximum combined bonus (${sym}${effectiveCapAtMin.toFixed(2)}).`;
+        return `At minimum request (${sym}${minReq.toFixed(2)}), Requester bonus (${sym}${reqAtMin.toFixed(2)}) exceeds the maximum bonus (${sym}${effectiveCapAtMin.toFixed(2)}).`;
       }
     }
     return '';
@@ -165,9 +124,6 @@ const ReceiveMoneyRewardsPanel = () => {
       commission_percentage: String(row.commission_percentage ?? '0'),
       max_bonus_type: String(row.max_bonus_type || rules.maxBonusType || 'AMOUNT').toUpperCase() === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
       max_bonus_value: Number(maxVal) > 0 ? String(maxVal) : '',
-      sender_reward_type: String(row.sender_reward_type || rules.senderRewardType || 'FIXED').toUpperCase() === 'PERCENTAGE' ? 'PERCENTAGE' : 'FIXED',
-      sender_reward: String(row.sender_reward ?? rules.senderReward ?? '0'),
-      sender_reward_percentage: String(row.sender_reward_percentage ?? rules.senderRewardPercentage ?? '0'),
       min_transaction_threshold: String(row.min_transaction_threshold ?? '0'),
       validity_days: String(rules.validityDays ?? '90'),
       claim_expiry_days: String(row.claim_expiry_days ?? rules.claimExpiryDays ?? '90'),
@@ -193,47 +149,24 @@ const ReceiveMoneyRewardsPanel = () => {
         return;
       }
     }
-    if (form.sender_reward_type === 'PERCENTAGE') {
-      const sp = Number(form.sender_reward_percentage);
-      if (Number.isNaN(sp) || sp < 0 || sp > 100) {
-        setModalError('Payer discount percentage must be between 0% and 100%.');
-        return;
-      }
-    } else {
-      const sr = Number(form.sender_reward);
-      if (Number.isNaN(sr) || sr < 0) {
-        setModalError('Payer discount amount must be 0 or more.');
-        return;
-      }
-    }
     const maxVal = form.max_bonus_value === '' ? 0 : Number(form.max_bonus_value);
     if (Number.isNaN(maxVal) || maxVal < 0) {
-      setModalError('Maximum combined bonus must be 0 or more.');
+      setModalError('Maximum bonus must be 0 or more.');
       return;
     }
     if (form.max_bonus_type === 'PERCENT' && maxVal > 100) {
       setModalError('Maximum bonus percentage cannot exceed 100%.');
       return;
     }
-    if (form.commission_type === 'FIXED' && form.sender_reward_type === 'FIXED' && form.max_bonus_type === 'AMOUNT' && maxVal > 0) {
-      const combined = (Number(form.credit_amount) || 0) + (Number(form.sender_reward) || 0);
-      if (combined > maxVal) {
-        setModalError(
-          `Combined Requester + Payer bonus (${form.currency} ${combined.toFixed(2)}) cannot exceed the maximum bonus cap (${form.currency} ${maxVal.toFixed(2)}).`,
-        );
-        return;
-      }
+    if (form.commission_type === 'FIXED' && form.max_bonus_type === 'AMOUNT' && maxVal > 0 && (Number(form.credit_amount) || 0) > maxVal) {
+      setModalError(
+        `Requester bonus (${form.currency} ${(Number(form.credit_amount) || 0).toFixed(2)}) cannot exceed the maximum bonus cap (${form.currency} ${maxVal.toFixed(2)}).`,
+      );
+      return;
     }
-    if (form.commission_type === 'PERCENTAGE' && form.sender_reward_type === 'PERCENTAGE') {
-      const combinedPct = (Number(form.commission_percentage) || 0) + (Number(form.sender_reward_percentage) || 0);
-      if (combinedPct > 100) {
-        setModalError(`Combined Requester + Payer percentage (${combinedPct}%) cannot exceed 100%.`);
-        return;
-      }
-      if (form.max_bonus_type === 'PERCENT' && maxVal > 0 && combinedPct > maxVal) {
-        setModalError(`Combined Requester + Payer percentage (${combinedPct}%) cannot exceed the maximum bonus cap (${maxVal}%).`);
-        return;
-      }
+    if (form.commission_type === 'PERCENTAGE' && form.max_bonus_type === 'PERCENT' && maxVal > 0 && (Number(form.commission_percentage) || 0) > maxVal) {
+      setModalError(`Requester bonus (${Number(form.commission_percentage) || 0}%) cannot exceed the maximum bonus cap (${maxVal}%).`);
+      return;
     }
     if (form.status === 'ACTIVE') {
       const today = todayIso();
@@ -264,9 +197,9 @@ const ReceiveMoneyRewardsPanel = () => {
         max_award: form.max_bonus_type === 'AMOUNT' && maxVal > 0 ? maxVal : null,
         max_bonus_type: form.max_bonus_type,
         max_bonus_value: maxVal,
-        sender_reward_type: form.sender_reward_type,
-        sender_reward: form.sender_reward_type === 'FIXED' ? Number(form.sender_reward) || 0 : 0,
-        sender_reward_percentage: form.sender_reward_type === 'PERCENTAGE' ? Number(form.sender_reward_percentage) || 0 : 0,
+        sender_reward_type: 'FIXED',
+        sender_reward: 0,
+        sender_reward_percentage: 0,
         claim_expiry_days: Number(form.claim_expiry_days) || 90,
         min_transaction_threshold: Number(form.min_transaction_threshold) || 0,
         start_date: form.start_date,
@@ -274,9 +207,9 @@ const ReceiveMoneyRewardsPanel = () => {
         eligibility_rules: {
           validityDays: Number(form.validity_days) || 90,
           claimExpiryDays: Number(form.claim_expiry_days) || 90,
-          senderRewardType: form.sender_reward_type,
-          senderReward: form.sender_reward_type === 'FIXED' ? Number(form.sender_reward) || 0 : 0,
-          senderRewardPercentage: form.sender_reward_type === 'PERCENTAGE' ? Number(form.sender_reward_percentage) || 0 : 0,
+          senderRewardType: 'FIXED',
+          senderReward: 0,
+          senderRewardPercentage: 0,
           maxBonusType: form.max_bonus_type,
           maxBonusValue: maxVal,
           oneTimeOnly: false,
@@ -471,7 +404,7 @@ const ReceiveMoneyRewardsPanel = () => {
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                    Maximum combined bonus (Requester + Payer)
+                    Maximum bonus
                   </label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <select
@@ -494,7 +427,7 @@ const ReceiveMoneyRewardsPanel = () => {
                     />
                   </div>
                   <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
-                    Combined Requester + Payer bonus for one request cannot exceed this cap or the request amount. % cannot exceed 100.
+                    Requester bonus for one request cannot exceed this cap or the request amount. % cannot exceed 100.
                   </p>
                 </div>
                 <div>
@@ -537,7 +470,7 @@ const ReceiveMoneyRewardsPanel = () => {
                     onChange={(e) => setField({ commission_type: e.target.value })}
                     style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', background: '#fff', fontSize: '0.88rem' }}
                   >
-                    <option value="FIXED">Fixed amount added to the payout</option>
+                    <option value="FIXED">Fixed amount credited to Receive Money wallet</option>
                     <option value="PERCENTAGE">Percentage of the amount requested</option>
                   </select>
                 </div>
@@ -560,7 +493,7 @@ const ReceiveMoneyRewardsPanel = () => {
                 ) : (
                   <div>
                     <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                      Amount added to the payout <span style={{ color: '#ef4444' }}>*</span>
+                      Bonus amount ({form.currency}) <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <input
                       type="number"
@@ -570,55 +503,6 @@ const ReceiveMoneyRewardsPanel = () => {
                       onChange={(e) => setField({ credit_amount: e.target.value })}
                       style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', fontSize: '0.88rem' }}
                     />
-                  </div>
-                )}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                    Payer / Sender discount
-                  </label>
-                  <select
-                    value={form.sender_reward_type}
-                    onChange={(e) => setField({ sender_reward_type: e.target.value })}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', background: '#fff', fontSize: '0.88rem' }}
-                  >
-                    <option value="FIXED">Fixed discount off payment</option>
-                    <option value="PERCENTAGE">Percentage discount off payment</option>
-                  </select>
-                </div>
-                {form.sender_reward_type === 'PERCENTAGE' ? (
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                      Discount percentage (%)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max="100"
-                      value={form.sender_reward_percentage}
-                      onChange={(e) => setField({ sender_reward_percentage: e.target.value })}
-                      style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', fontSize: '0.88rem' }}
-                    />
-                    <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
-                      Discount % applied when the payer pays (0–100%). 0 means none.
-                    </p>
-                  </div>
-                ) : (
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                      Discount amount off payment
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={form.sender_reward}
-                      onChange={(e) => setField({ sender_reward: e.target.value })}
-                      style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', fontSize: '0.88rem' }}
-                    />
-                    <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
-                      Fixed discount deducted when the payer pays. 0 means none.
-                    </p>
                   </div>
                 )}
                 <div>
@@ -634,7 +518,7 @@ const ReceiveMoneyRewardsPanel = () => {
                     style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #e2e8f0', fontSize: '0.88rem' }}
                   />
                   <p style={{ margin: '4px 0 0 0', fontSize: '0.74rem', color: '#64748b' }}>
-                    Validity window if Requester bonus is credited to their Bonus Wallet (default 90 days).
+                    Validity window for Requester bonus credited to their Receive Money wallet (default 90 days).
                   </p>
                 </div>
                 <div>
@@ -724,7 +608,6 @@ const ReceiveMoneyRewardsPanel = () => {
                 <th>Reward</th>
                 <th>Currency</th>
                 <th>Requester Bonus</th>
-                <th>Payer Discount</th>
                 <th>Minimum</th>
                 <th>Status</th>
                 <th>Actions</th>
@@ -732,14 +615,14 @@ const ReceiveMoneyRewardsPanel = () => {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24 }}>Loading…</td></tr>
+                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24 }}>Loading…</td></tr>
               ) : (() => {
                 const visibleRows = showHistory
                   ? rows
                   : rows.filter((r) => !['Ended', 'Archived'].includes(r.display_status));
                 if (visibleRows.length === 0) {
                   return (
-                    <tr><td colSpan={7} style={{ textAlign: 'center', padding: 24, color: '#605e5c' }}>No active Receive Money rewards configured yet. Click &ldquo;+ Create reward&rdquo; to add one.</td></tr>
+                    <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24, color: '#605e5c' }}>No active Receive Money rewards configured yet. Click &ldquo;+ Create reward&rdquo; to add one.</td></tr>
                   );
                 }
                 return visibleRows.map((row) => {
@@ -759,16 +642,11 @@ const ReceiveMoneyRewardsPanel = () => {
                         </div>
                         {Number(row.max_bonus_value || 0) > 0 && (
                           <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: 2 }}>
-                            Max combined: {row.max_bonus_type === 'PERCENT'
+                            Max bonus: {row.max_bonus_type === 'PERCENT'
                               ? `${row.max_bonus_value}%`
                               : `${row.currency} ${Number(row.max_bonus_value).toFixed(2)}`}
                           </div>
                         )}
-                      </td>
-                      <td>
-                        {String(row.sender_reward_type || row.eligibility_rules?.senderRewardType || 'FIXED').toUpperCase() === 'PERCENTAGE'
-                          ? `${Number(row.sender_reward_percentage ?? row.eligibility_rules?.senderRewardPercentage ?? 0)}% off`
-                          : `${row.currency} ${Number(row.sender_reward || 0).toFixed(2)}`}
                       </td>
                       <td>{row.currency} {Number(row.min_transaction_threshold || 0).toFixed(2)}</td>
                       <td>{ds}</td>
